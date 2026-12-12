@@ -48,6 +48,18 @@ h1{font-size:56px;letter-spacing:-1.5px;line-height:1.05;
 .stats{opacity:.7;margin-bottom:26px;font-size:15px}
 .rec{color:#ffd23f;font-weight:800}
 .hint{margin-top:16px;opacity:.5;font-size:13px}
+#pad{position:fixed;z-index:2;display:none;width:172px;height:172px;border-radius:50%;touch-action:none;
+  right:calc(env(safe-area-inset-right) + 16px);bottom:calc(env(safe-area-inset-bottom) + 16px);
+  background:radial-gradient(circle,rgba(255,255,255,.04),rgba(255,255,255,.09));border:1px solid rgba(255,255,255,.15);
+  box-shadow:0 0 30px rgba(80,180,255,.12) inset}
+body.touch #pad{display:block}
+.arr{position:absolute;width:56px;height:56px;display:flex;align-items:center;justify-content:center;
+  font-size:22px;color:rgba(255,255,255,.45);transition:color .08s,transform .08s;pointer-events:none}
+.arr.u{left:58px;top:4px}.arr.d{left:58px;bottom:4px}.arr.l{left:4px;top:58px}.arr.r{right:4px;top:58px}
+.arr.on{color:#5effa0;transform:scale(1.25);text-shadow:0 0 12px #5effa0}
+.knob{position:absolute;left:61px;top:61px;width:50px;height:50px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.35),rgba(120,200,255,.15));
+  border:1px solid rgba(255,255,255,.25);transition:transform .06s}
 </style>
 </head>
 <body>
@@ -60,11 +72,14 @@ h1{font-size:56px;letter-spacing:-1.5px;line-height:1.05;
   <button class="icon" id="mute" aria-label="Ljud">🔊</button>
   <button class="icon" id="pause" aria-label="Paus">⏸</button>
 </div>
+<div id="pad"><div class="arr u">▲</div><div class="arr d">▼</div><div class="arr l">◀</div><div class="arr r">▶</div><div class="knob"></div></div>
 <div id="ov" class="overlay"></div>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const cv=$('c'),ctx=cv.getContext('2d'),hud=$('hud'),ov=$('ov');
+const cv=$('c'),ctx=cv.getContext('2d'),hud=$('hud'),ov=$('ov'),pad=$('pad');
+const IS_TOUCH=matchMedia('(pointer:coarse)').matches||'ontouchstart' in window;
+if(IS_TOUCH)document.body.classList.add('touch');
 const bg=document.createElement('canvas'),bx=bg.getContext('2d');
 const TAU=Math.PI*2,rnd=n=>Math.floor(Math.random()*n);
 
@@ -86,14 +101,16 @@ function layout(){
   W=innerWidth;H=innerHeight;
   cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
   const top=hud.getBoundingClientRect().bottom+10,pad=10;
-  const aw=W-pad*2,ah=H-top-pad-8;
+  // keep the board clear of the joystick: below it in portrait, beside it in landscape
+  const padSize=IS_TOUCH?$('pad').offsetHeight+28:0,land=W>H;
+  const aw=W-pad*2-(land?padSize:0),ah=H-top-pad-8-(land?0:padSize);
   if(!cols){
     const c=Math.max(18,Math.min(46,Math.floor(Math.min(aw,ah)/16)));
     cols=Math.max(10,Math.min(30,Math.floor(aw/c)));
     rows=Math.max(10,Math.min(30,Math.floor(ah/c)));
   }
   cell=Math.max(8,Math.floor(Math.min(aw/cols,ah/rows)));
-  ox=Math.round((W-cols*cell)/2);oy=Math.round(top+(ah-rows*cell)/2);
+  ox=Math.round((W-(land?padSize:0)-cols*cell)/2);oy=Math.round(top+(ah-rows*cell)/2);
   buildBg();
 }
 function buildBg(){
@@ -135,7 +152,8 @@ function spawn(type){
   }
 }
 const turbo=()=>gtime<turboUntil;
-const stepMs=()=>Math.max(60,145-(snake.length-4)*2.4)*(turbo()?.62:1);
+const BASE_MS=IS_TOUCH?170:145,MIN_MS=IS_TOUCH?80:60;
+const stepMs=()=>Math.max(MIN_MS,BASE_MS-(snake.length-4)*2.2)*(turbo()?.65:1);
 
 /* ---------- core tick ---------- */
 function tick(){
@@ -447,7 +465,7 @@ En kortare orm är långsammare, men stenen är dödlig tills den vittrar bort. 
 <span class="ic stone"></span><span>Sten – dödlig, vittrar efter en stund</span>
 </div>
 <button class="play" data-act="start">Spela</button>
-<div class="hint">Svep för att styra · Piltangenter / WASD på dator</div>`;
+<div class="hint">${IS_TOUCH?'Styr med spaken nere till höger – eller svep':'Piltangenter / WASD · mellanslag pausar'}</div>`;
 function showOverlay(html){ov.innerHTML=html;ov.classList.remove('hidden');}
 function hideOverlay(){ov.classList.add('hidden');}
 function showOver(){
@@ -487,7 +505,7 @@ addEventListener('keydown',e=>{
 // swipe: turns fire as soon as the finger has moved far enough, and chained swipes (L-shapes) work in one gesture
 let tx=null,ty=null;
 document.addEventListener('touchstart',e=>{
-  if(e.target.closest&&e.target.closest('button'))return;
+  if(e.target.closest&&e.target.closest('button,#pad'))return;
   const t=e.touches[0];tx=t.clientX;ty=t.clientY;
 },{passive:true});
 document.addEventListener('touchmove',e=>{
@@ -499,6 +517,28 @@ document.addEventListener('touchmove',e=>{
   tx=t.clientX;ty=t.clientY;
 },{passive:false});
 document.addEventListener('touchend',()=>{tx=null;});
+
+// joystick: direction comes from where the thumb is relative to the centre; slide without lifting to turn again
+let padId=null,padLast='';
+const knob=pad.querySelector('.knob'),arrs={u:pad.querySelector('.u'),d:pad.querySelector('.d'),l:pad.querySelector('.l'),r:pad.querySelector('.r')};
+function padAt(e){
+  const r=pad.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
+  const m=Math.hypot(dx,dy),lim=r.width*.3;
+  knob.style.transform=`translate(${dx/Math.max(m,1)*Math.min(m,lim)}px,${dy/Math.max(m,1)*Math.min(m,lim)}px)`;
+  if(m<r.width*.1)return;
+  const k=Math.abs(dx)>Math.abs(dy)?(dx>0?'r':'l'):(dy>0?'d':'u');
+  if(k===padLast)return;
+  padLast=k;for(const a in arrs)arrs[a].classList.toggle('on',a===k);
+  const v={u:[0,-1],d:[0,1],l:[-1,0],r:[1,0]}[k];pushDir(v[0],v[1]);vib(8);
+}
+function padEnd(e){
+  if(e.pointerId!==padId)return;padId=null;padLast='';knob.style.transform='';
+  for(const a in arrs)arrs[a].classList.remove('on');
+}
+pad.addEventListener('pointerdown',e=>{e.preventDefault();initAudio();padId=e.pointerId;
+  try{pad.setPointerCapture(e.pointerId);}catch(_){}padLast='';padAt(e);});
+pad.addEventListener('pointermove',e=>{if(e.pointerId===padId)padAt(e);});
+pad.addEventListener('pointerup',padEnd);pad.addEventListener('pointercancel',padEnd);
 
 addEventListener('resize',()=>layout());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();});
